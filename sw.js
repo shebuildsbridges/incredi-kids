@@ -1,7 +1,7 @@
 // The Incredi-Kids · offline helper
 // Always tries the network first so updates show up right away,
 // and falls back to the saved copy if the Wi-Fi drops.
-const CACHE = 'incredi-kids-v1';
+const CACHE = 'incredi-kids-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
 
 self.addEventListener('install', (e) => {

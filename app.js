@@ -15,7 +15,7 @@ const S = {
   route: 'loading',
   unlocked: null,                              // { id, name } while a parent is unlocked
   lastActive: Date.now(),
-  email: '', codeSent: false, authError: '',
+  email: '', authError: '',
   pin: { buf: '', stage: null, first: '', who: null, error: '' },
   pics: { buf: [], stage: null, first: null, kidId: null, error: '' },
   kidId: null, kv: null,                       // kid view data
@@ -232,16 +232,12 @@ const loading = () => `<p class="loading">Loading…</p>`;
 function signin() {
   return `${brand()}<section class="card">
     <h1>Parent sign-in</h1>
-    <p class="muted">You only do this once on each device.</p>
-    ${S.codeSent ? `
-      <p>We emailed a sign-in code to <b>${esc(S.email)}</b>.</p>
-      <label for="code">Sign-in code</label>
-      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456">
-      <button class="btn-primary" data-a="verify-code" ${S.busy ? 'disabled' : ''}>Sign in</button>
-      <button class="btn-ghost" data-a="restart-signin">Use a different email</button>` : `
+    <p class="muted">You only do this once on each device. After that, you'll use your 4-digit PIN.</p>
       <label for="email">Email</label>
-      <input id="email" type="email" autocomplete="email" value="${esc(S.email)}" placeholder="you@example.com">
-      <button class="btn-primary" data-a="send-code" ${S.busy ? 'disabled' : ''}>Email me a sign-in code</button>`}
+      <input id="email" type="email" autocomplete="username" value="${esc(S.email)}" placeholder="you@example.com">
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <button class="btn-primary" data-a="sign-in" ${S.busy ? 'disabled' : ''}>Sign in</button>
     ${S.authError ? `<p class="error">${esc(S.authError)}</p>` : ''}
   </section>
   <p class="muted center">Only the two approved parent emails can sign in.</p>`;
@@ -445,6 +441,7 @@ const ACTIONS = {
   unskipped_chore: (d) => `Undid skip of "${d.chore}"`,
   set_picture_pin: () => 'Set a new picture PIN',
   changed_parent_pin: () => 'Changed their parent PIN',
+  changed_password: () => 'Changed their sign-in password',
   added_special_day: (d) => `Added ${d.kind === 'excused' ? 'excused' : 'no-school'} day(s) ${fmtShort(d.start)}${d.end !== d.start ? ` to ${fmtShort(d.end)}` : ''}`,
   removed_special_day: (d) => `Removed special day(s) ${fmtShort(d.start)}`,
   set_tracking_start: (d) => `Points start counting on ${d.date ? fmtShort(d.date) : ''}`,
@@ -489,6 +486,12 @@ function settings() {
       <p class="muted">Days before this date are never scored. Set it to your first real day.</p>
       <input id="start-date" type="date" value="${esc(startVal)}"><button class="btn-outline" data-a="set-start">Save start date</button></section>
     <section class="card"><h2>My parent PIN</h2><button class="btn-outline" data-a="pin-change">Change my PIN</button></section>
+    <section class="card"><h2>My sign-in password</h2>
+      <p class="muted">Only needed when signing in on a new device. At least 10 characters.</p>
+      <input type="text" autocomplete="username" value="${esc(S.me?.email)}" hidden>
+      <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password">
+      <label for="pw2">New password again</label><input id="pw2" type="password" autocomplete="new-password">
+      <button class="btn-outline" data-a="change-password">Change my password</button></section>
     <section class="card"><h2>This device</h2>
       <p class="muted">Signed in as ${esc(S.me?.email)} · ${S.mode === 'family' ? 'Family iPad' : 'Parent phone'}</p>
       <button class="btn-outline" data-a="set-mode" data-m="${S.mode === 'family' ? 'parent' : 'family'}">Switch to ${S.mode === 'family' ? 'parent phone' : 'family iPad'} mode</button>
@@ -664,27 +667,27 @@ function renderPicSetup() {
 }
 
 const handlers = {
-  async 'send-code'() {
+  async 'sign-in'() {
     const email = document.getElementById('email').value.trim();
-    if (!email) { S.authError = 'Enter your email first.'; return render(); }
+    const password = document.getElementById('password').value;
+    if (!email || !password) { S.authError = 'Enter your email and password.'; return render(); }
     S.email = email; S.busy = true; S.authError = ''; render();
-    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
     S.busy = false;
-    if (error) S.authError = /signups not allowed|not found|Signups/i.test(error.message) ? "That email isn't set up yet. Ask the family's app admin to add it." : error.message;
-    else S.codeSent = true;
-    render();
-  },
-  async 'verify-code'() {
-    const token = document.getElementById('code').value.trim();
-    if (!token) { S.authError = 'Enter the code from the email.'; return render(); }
-    S.busy = true; S.authError = ''; render();
-    const { data, error } = await sb.auth.verifyOtp({ email: S.email, token, type: 'email' });
-    S.busy = false;
-    if (error) { S.authError = 'That code didn\'t work. Check it, or request a new one.'; return render(); }
+    if (error) { S.authError = /rate|too many/i.test(error.message) ? 'Too many tries. Wait a few minutes and try again.' : "That email and password don't match."; return render(); }
     S.session = data.session; await start();
   },
-  'restart-signin'() { S.codeSent = false; S.authError = ''; render(); },
-  async signout() { await sb.auth.signOut(); localStorage.removeItem('ik-mode'); Object.assign(S, { session: null, me: null, unlocked: null, mode: null, codeSent: false }); go('signin'); },
+  async 'change-password'() {
+    const a = document.getElementById('pw1').value; const b = document.getElementById('pw2').value;
+    if (a.length < 10) return toast('Use at least 10 characters.');
+    if (a !== b) return toast("The two passwords don't match.");
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return toast(`Couldn't change it: ${error.message}`);
+    await log(null, 'changed_password', {});
+    document.getElementById('pw1').value = ''; document.getElementById('pw2').value = '';
+    toast('Sign-in password changed.');
+  },
+  async signout() { await sb.auth.signOut(); localStorage.removeItem('ik-mode'); Object.assign(S, { session: null, me: null, unlocked: null, mode: null }); go('signin'); },
   'set-mode'(el) { S.mode = el.dataset.m; localStorage.setItem('ik-mode', S.mode); start(); },
   async 'pin-key'(el) {
     if (S.pin.buf.length >= 4) return;
@@ -789,8 +792,7 @@ document.addEventListener('change', (ev) => {
 document.addEventListener('input', (ev) => { const el = ev.target; if (el.dataset.a === 'sp-field') S.st.special[el.dataset.f] = el.value; });
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter') return;
-  if (ev.target.id === 'email') handlers['send-code']();
-  if (ev.target.id === 'code') handlers['verify-code']();
+  if (ev.target.id === 'email' || ev.target.id === 'password') handlers['sign-in']();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.route === 'kid') openKid(); });
 
