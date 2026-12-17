@@ -776,7 +776,7 @@ function dashboard() {
     <section class="card"><h2>Consequences and behavior</h2><div class="stat3"><div><b>${k.cons}</b><span>Consequences</span></div><div><b>${k.avg}</b><span>Avg. days each</span></div><div><b>${k.consDays}</b><span>Days total</span></div></div>
       <div class="between line"><span>Behavior incidents</span><span><b>${k.incidents}</b> <span class="muted">(${k.incidents === k.lastIncidents ? 'same as last month' : `${k.incidents < k.lastIncidents ? 'down' : 'up'} from ${k.lastIncidents}`})</span></span></div></section>
     <section class="card"><h2>Completion by weekday</h2><div class="bars">${bars}</div><div class="barlabels">${DAY_LETTERS.map((l) => `<span>${l}</span>`).join('')}</div>
-      <p class="muted">${k.weakest ? `Weakest day: ${k.weakest}. Consider an extra reminder.` : (vals.length >= 2 ? 'Every day of the week is even so far.' : 'Not enough signed-off days yet this month.')}</p></section>
+      <p class="muted">${k.weakest ? `Weakest day: ${k.weakest}. Consider an extra reminder.` : (k.even ? 'Every day of the week is even so far.' : 'Not enough signed-off days yet this month.')}</p></section>
     <section class="card"><h2>Most-missed chores</h2>${k.top.length ? k.top.map((m) => `<div class="between line"><span>${esc(m.name)}</span><b>${m.n} time${m.n > 1 ? 's' : ''}</b></div>`).join('') : `<p class="muted">Nothing missed yet this month.</p>`}</section>
     <section class="card"><h2>Activity log</h2>${logHtml}<p class="muted">Every sign-off, approval, point change and edit is recorded with the parent who made it.</p></section>`;
 }
@@ -896,6 +896,7 @@ async function openDashboard() {
     cons: cons.length, avg: cons.length ? (totalDays / cons.length).toFixed(1) : '0', consDays: Math.round(totalDays),
     incidents: m.filter((r) => r.kind === 'behavior').length, lastIncidents: lm.filter((r) => r.kind === 'behavior').length,
     days, weakest: min !== null ? DAY_FULL[days.findIndex((d) => d.weak)] : '',
+    even: vals.length >= 2 && min === null,
     top: Object.entries(missCount).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, n]) => ({ name, n })),
     log: logs.map((l) => ({ who: l.details?.by || parentName(l.actor), what: (ACTIONS[l.action] || (() => l.action))(l.details || {}), when: fmtStamp(l.created_at), pts: ptsOf(l) })),
   };
