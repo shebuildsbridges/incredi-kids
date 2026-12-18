@@ -244,3 +244,33 @@ body.theme-ezra .bar div { background: linear-gradient(90deg, #EF4444, #F97316, 
 .who.dad { background: #FCE7F3; color: #831843; }
 .lpts { font-weight: 800; font-size: 14px; white-space: nowrap; color: var(--muted); }
 @media (max-width: 430px) { .seg4 .seg { font-size: 13px; padding: 0 2px; line-height: 1.1; } }
+
+/* ---------- rewards recap + notes (Dec 18) ---------- */
+.stat6 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.stat6 div { border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 2px; }
+.stat6 b { font: 600 26px Fredoka, sans-serif; } .stat6 span { font-size: 14px; font-weight: 700; }
+.stat6 .ok { background: #ECFCCB; color: #3F6212; } .stat6 .bad { background: #FCE7F3; color: #9D174D; }
+.stat6 .gray { background: #F3F4F6; color: #4B5563; } .stat6 .total { background: #BE185D; color: #fff; }
+.whycard { gap: 4px; }
+.whyrow { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 2px solid #F7FEE7; }
+.whyrow b { display: block; font-size: 17px; color: #2E1065; } .whyrow span { font-size: 14px; font-weight: 700; color: var(--muted); }
+.wicon { width: 44px; height: 44px; flex: none; border-radius: 14px; display: flex; align-items: center; justify-content: center; }
+.wicon.good { background: #ECFCCB; } .wicon.bad { background: #FCE7F3; }
+.whyrow .wpts { font: 600 22px Fredoka, sans-serif; } .wpts.pos { color: #3F6212; } .wpts.neg { color: #9D174D; }
+.emonth { border: 3px solid #E7E0F5; border-radius: 28px; padding: 24px; gap: 16px; }
+.emonth h2, .ewhyh { font-size: 28px; color: #5B21B6; }
+.egrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.etile { border-radius: 22px; padding: 16px; display: flex; align-items: center; gap: 12px; }
+.etile b { display: block; font: 600 30px/1 Fredoka, sans-serif; } .etile span { font-size: 17px; font-weight: 800; }
+.etile.good { background: #DCFCE7; color: #15803D; } .etile.bad { background: #FEE2E2; color: #B91C1C; }
+.etile.gray { background: #F3F4F6; color: #4B5563; } .etile.total { background: #7C3AED; color: #fff; } .etile.total b { font-size: 34px; }
+.esay { margin: 0; font-size: 19px; font-weight: 800; color: #4C1D95; }
+.muted.big { font-size: 17px; }
+.ewhy { display: flex; align-items: center; gap: 16px; background: #fff; border: 3px solid; border-radius: 22px; padding: 14px 16px; }
+.ewhy.good { border-color: #BBF7D0; color: #15803D; } .ewhy.bad { border-color: #FECACA; color: #B91C1C; }
+.ewhy b { display: block; font-size: 20px; color: #2E1065; } .ewhy span { font-size: 16px; font-weight: 700; color: #5B4A86; }
+.eicon { width: 64px; height: 64px; flex: none; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
+.ewhy.good .eicon, .ewhy.good .epts { background: #DCFCE7; color: #15803D; } .ewhy.bad .eicon, .ewhy.bad .epts { background: #FEE2E2; color: #B91C1C; }
+.ewhy .epts { min-width: 72px; min-height: 56px; border-radius: 16px; font: 600 28px Fredoka, sans-serif; display: flex; align-items: center; justify-content: center; }
+.seenote { font-size: 13px; font-weight: 700; color: #5B21B6; background: #EDE9FE; border-radius: 10px; padding: 6px 10px; }
+@media (max-width: 600px) { .stat6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

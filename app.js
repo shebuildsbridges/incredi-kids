@@ -47,6 +47,12 @@ const fmtTime = (ts) => new Date(ts).toLocaleTimeString('en-US', { hour: 'numeri
 const fmtStamp = (ts) => new Date(ts).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: TIME_ZONE }) + ' · ' + fmtTime(ts);
 const fmtEnds = (ts) => new Date(ts).toLocaleString('en-US', { weekday: 'long', timeZone: TIME_ZONE }) + ' at ' + fmtTime(ts);
 const fmtEndsShort = (ts) => new Date(ts).toLocaleString('en-US', { weekday: 'short', timeZone: TIME_ZONE }) + ' ' + fmtTime(ts).replace(':00', '');
+const kidDay = (d) => {
+  const diff = Math.round((new Date(today() + 'T12:00:00Z') - new Date(d + 'T12:00:00Z')) / 86400000);
+  const name = new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+  if (diff === 0) return 'Today'; if (diff === 1) return 'Yesterday'; if (diff < 7) return name; if (diff < 14) return `Last ${name}`;
+  return new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+};
 const monthName = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
 const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
 const greeting = () => { const h = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: TIME_ZONE }).format(new Date())); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
@@ -114,6 +120,9 @@ const ICONS = {
   phone: 'M7 3h10v18H7zM11 18h2',
   tablet: 'M5 3h14v18H5zM11 18h2',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  minus: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12h8',
+  xcircle: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 9l6 6M15 9l-6 6',
+  oops: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 16c1.2-1.3 2.5-2 4-2s2.8.7 4 2M9 9.5h.01M15 9.5h.01',
 };
 const svg = (name, size = 24, color = 'currentColor', width = 2) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name] || ICONS.star}"/></svg>`;
@@ -512,12 +521,33 @@ function kidRewards() {
   }).join('') || '<p class="muted">No rewards yet. Mom or Dad adds them.</p>';
   html += `<div class="between"><h2>Reward levels</h2><span class="muted">${bal < 0 ? 'Points from zero' : 'Mom and Dad set these.'}</span></div>`;
   html += ez ? `<div class="stack">${cards}</div>` : `<div class="rgrid">${cards}</div>`;
+  const m = d.month; const mon = monthName(today());
   if (!ez) {
-    const m = d.month;
-    html += `<section class="card"><h2>${monthName(today())} so far</h2><div class="stat4">
-      <div class="ok"><b>${signed(m.approved)}</b><span>Chores approved</span></div><div class="bad"><b>${signed(m.lost)}</b><span>Missed or not approved</span></div>
-      <div class="bad"><b>${signed(m.behavior)}</b><span>Behavior</span></div><div class="mine"><b>${signed(m.net)}</b><span>This month</span></div></div>
-      <p class="muted">${m.earlier} saved from earlier months ${m.net >= 0 ? '+' : '−'} ${Math.abs(m.net)} this month = ${bal} points.${m.other ? ` (Includes ${signed(m.other)} from bonuses, rewards and corrections.)` : ''}</p></section>`;
+    html += `<section class="card"><h2>${mon} so far</h2><div class="stat6">
+      <div class="ok"><b>${signed(m.approved) || '0'}</b><span>Chores approved</span></div>
+      <div class="bad"><b>${signed(m.lost) || '0'}</b><span>Missed or not approved</span></div>
+      <div class="bad"><b>${signed(m.behavior) || '0'}</b><span>Behavior</span></div>
+      <div class="ok"><b>${signed(m.bonus) || '0'}</b><span>Good behavior</span></div>
+      <div class="gray"><b>${signed(m.rewards) || '0'}</b><span>Rewards used</span></div>
+      <div class="total"><b>${signed(m.net) || '0'}</b><span>This month</span></div></div>
+      <p class="muted">${m.earlier} saved from earlier months ${m.net >= 0 ? '+' : '−'} ${Math.abs(m.net)} this month = ${bal} points.</p></section>`;
+    const rows = d.notes.map((n) => `<div class="whyrow"><span class="wicon ${n.good ? 'good' : 'bad'}">${svg(n.good ? 'heart' : 'minus', 24, n.good ? '#3F6212' : '#9D174D')}</span>
+      <div class="grow"><b>${esc(n.note)}</b><span>${n.good ? 'Good behavior' : 'Behavior'} · ${fmtShort(n.day)}</span></div><span class="wpts ${n.good ? 'pos' : 'neg'}">${signed(n.amount)}</span></div>`).join('');
+    html += `<section class="card whycard"><h2>Why your points changed</h2><p class="muted">Notes from Mom and Dad this month. Chores are added up at sign-off each night.</p>
+      ${rows || '<div class="emptyrow">No notes yet this month.</div>'}</section>`;
+  } else {
+    const t = (icon, n, label, cls) => `<div class="etile ${cls}">${svg(icon, 40, 'currentColor', 1.8)}<div><b>${n}</b><span>${label}</span></div></div>`;
+    const before = m.earlier; const up = bal > before;
+    html += `<section class="card emonth"><h2>My ${mon}</h2><div class="egrid">
+      ${t('star', signed(m.approved) || '0', 'Jobs done', 'good')}${t('xcircle', signed(m.lost) || '0', 'Jobs missed', 'bad')}
+      ${t('heart', signed(m.bonus) || '0', 'Good choices', 'good')}${t('oops', signed(m.behavior) || '0', 'Tough choices', 'bad')}
+      ${t('gift', signed(m.rewards) || '0', 'Rewards used', 'gray')}
+      <div class="etile total"><svg width="40" height="40" viewBox="0 0 24 24" fill="#fff" stroke="#fff" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS.star}"/></svg><div><b>${signed(m.net) || '0'}</b><span>This month</span></div></div></div>
+      <p class="esay">You had ${before} points before ${mon}. Now you have ${bal}${up ? '!' : '.'}</p></section>`;
+    const rows = d.notes.map((n) => `<div class="ewhy ${n.good ? 'good' : 'bad'}"><span class="eicon">${svg(n.good ? 'heart' : 'oops', 40, 'currentColor', 1.8)}</span>
+      <div class="grow"><b>${esc(n.note)}</b><span>${n.good ? 'Good choice' : 'Tough choice'} · ${kidDay(n.day)}</span></div><span class="epts">${signed(n.amount)}</span></div>`).join('');
+    html += `<section class="stack"><h2 class="ewhyh">Why my points changed</h2><p class="muted big">Notes from Mom and Dad this month.</p>
+      ${rows || '<div class="emptyrow">No notes yet this month.</div>'}</section>`;
   }
   return html;
 }
@@ -602,10 +632,10 @@ function tools() {
   const pendingN = S.requests.filter((r) => r.status === 'pending').length;
   return `${parentTop()}<h1>Parent tools</h1>${kidTabs('t-tab')}
   <section class="card"><h2>Log behavior · ${esc(kid.name)}</h2>
-    <label for="t-bad">What happened</label><input id="t-bad" placeholder="Short, neutral description" maxlength="120" data-a="tf" data-f="bad" value="${esc(T.bad || '')}">
+    <label for="t-bad">What happened</label><input id="t-bad" placeholder="Short, neutral description" maxlength="120" data-a="tf" data-f="bad" value="${esc(T.bad || '')}"><span class="seenote">${esc(kid.name)} will see this note on the Rewards screen. Keep it short and neutral.</span>
     <button class="btn-pink" data-a="t-behavior">Log it (−3 points)</button></section>
   <section class="card"><h2>Good behavior · ${esc(kid.name)}</h2>
-    <label for="t-good">What ${P.he} did</label><input id="t-good" placeholder="Cleaned up after Nala without being asked" maxlength="120" data-a="tf" data-f="good" value="${esc(T.good || '')}">
+    <label for="t-good">What ${P.he} did</label><input id="t-good" placeholder="Cleaned up after Nala without being asked" maxlength="120" data-a="tf" data-f="good" value="${esc(T.good || '')}"><span class="seenote">${esc(kid.name)} will see this note on the Rewards screen. Keep it short and neutral.</span>
     <label>Bonus points</label><div class="seg4">${bonus}</div>
     <button class="btn-lime" data-a="t-give">Give +${T.bonus} points</button></section>
   <section class="card"><h2>Start a consequence · ${esc(kid.name)}</h2>
@@ -804,8 +834,10 @@ async function openKidRewards() {
   const m = led.filter((r) => r.day.slice(0, 7) === month);
   const k = (kinds) => sum(m.filter((r) => kinds.includes(r.kind)));
   const net = sum(m);
-  const mm = { approved: k(['chore_approved']), lost: k(['chore_rejected', 'chore_missed']), behavior: k(['behavior']), net, earlier: balance - net };
-  mm.other = net - mm.approved - mm.lost - mm.behavior;
+  // corrections fold into the chore box so every box adds up to "This month"
+  const mm = { approved: k(['chore_approved', 'correction']), lost: k(['chore_rejected', 'chore_missed']), behavior: k(['behavior']), bonus: k(['bonus']), rewards: k(['reward']), net, earlier: balance - net };
+  const notes = m.filter((r) => r.kind === 'behavior' || r.kind === 'bonus').sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+    .map((r) => ({ good: r.kind === 'bonus', note: r.note || (r.kind === 'bonus' ? 'Good behavior' : 'Behavior'), amount: r.amount, day: r.day }));
   // back-to-zero: lowest point since the balance was last at or above zero
   let run = 0; let low = 0;
   led.forEach((r) => { run += r.amount; if (run >= 0) low = 0; else if (run < low) low = run; });
@@ -815,7 +847,7 @@ async function openKidRewards() {
   const before = balance - sum(w);
   const why = [['Chores approved', wk(['chore_approved'])], ['Chores missed or not approved', wk(['chore_missed', 'chore_rejected'])], ['Behavior', wk(['behavior'])],
     ['Good-behavior bonus', wk(['bonus'])], ['Rewards used', wk(['reward'])], ['Corrections', wk(['correction'])], ['Saved from before', before]].filter((x) => x[1] !== 0);
-  S.kr.data = { balance, month: mm, backTotal: Math.abs(low), backFilled: Math.abs(low) - Math.abs(Math.min(0, balance)), why };
+  S.kr.data = { balance, month: mm, notes, backTotal: Math.abs(low), backFilled: Math.abs(low) - Math.abs(Math.min(0, balance)), why };
   render();
 }
 async function openSignoff(day, keepDraft) {
