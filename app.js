@@ -31,6 +31,7 @@ const S = {
   ra: { name: '', cost: '', frequency: 'anytime' },
   fam: { pinStage: null, pinBuf: '', pinFirst: '', pinErr: '', pinDone: false, picKid: null, picBuf: [] },
   dash: null,
+  rem: [], appset: {}, push: 'checking',
   busy: false,
 };
 if (!S.deviceId) { S.deviceId = crypto.randomUUID(); localStorage.setItem('ik-device', S.deviceId); }
@@ -120,6 +121,7 @@ const ICONS = {
   phone: 'M7 3h10v18H7zM11 18h2',
   tablet: 'M5 3h14v18H5zM11 18h2',
   edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  bell: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21a2 2 0 0 0 4 0',
   minus: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 12h8',
   xcircle: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM9 9l6 6M15 9l-6 6',
   oops: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM8 16c1.2-1.3 2.5-2 4-2s2.8.7 4 2M9 9.5h.01M15 9.5h.01',
@@ -156,7 +158,23 @@ async function loadExtras() {
     q(sb.from('devices').select('*').order('last_active', { ascending: false })),
   ]);
   Object.assign(S, { rewards, requests, cons, devices });
+  const safe = (p) => q(p).catch(() => null);
+  const [rem, appset] = await Promise.all([
+    safe(sb.from('reminder_settings').select('*')),
+    safe(sb.from('app_settings').select('*')),
+  ]);
+  S.remReady = Array.isArray(rem) && rem.length > 0;
+  S.rem = rem || [];
+  S.appset = Object.fromEntries((appset || []).map((r) => [r.key, r]));
 }
+// ---- reminders helpers
+const nowMins = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map((x) => [x.type, x.value])); return (Number(p.hour) % 24) * 60 + Number(p.minute); };
+const toMins = (t) => { if (!t) return null; const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const remRow = (kind, kidId) => S.rem.find((r) => r.kind === kind && (kidId ? r.kid_id === kidId : !r.kid_id));
+const remActive = (kind, kidId) => { const r = remRow(kind, kidId); const t = toMins(r?.at_time); return !!r?.enabled && t !== null && nowMins() >= t; };
+const fmtClock = (t) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64url = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 const kidById = (id) => S.kids.find((k) => k.id === id);
 const parentName = (id) => S.parents.find((p) => p.user_id === id)?.display_name || 'A parent';
 const actorName = () => S.unlocked?.name || S.me?.display_name || 'Parent';
@@ -255,6 +273,7 @@ function go(route) {
 const needsParent = (route) => PARENT_ROUTES.includes(route);
 function touch() { S.lastActive = Date.now(); }
 ['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+let tick = 0;
 setInterval(() => {
   if (S.unlocked && Date.now() - S.lastActive > S.lockMin * 60000) {
     S.unlocked = null;
@@ -263,7 +282,7 @@ setInterval(() => {
       else { S.pin = { ...emptyPin(), stage: 'unlock', who: S.me?.user_id }; go('unlock'); }
     }
   }
-  if (['kid', 'kidrewards'].includes(S.route) && document.querySelector('[data-live]')) render(); // countdowns
+  if (['kid', 'kidrewards'].includes(S.route)) { tick = (tick + 1) % 3; if (tick === 0 || document.querySelector('[data-live]')) render(); } // countdowns and reminder banners
 }, 20000);
 
 // ---------------------------------------------------------------- render
@@ -398,6 +417,30 @@ function kidHeader(kid, title, subtitle, bal, held = 0) {
     <div class="points-badge ${neg ? 'neg' : ''}">${badge}</div></div>
     ${isEzraTheme(kid) ? '<div class="rainbow" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>' : ''}`;
 }
+function kidBanner(kid, v, active) {
+  if (!S.remReady || v.confirmed) return '';
+  const ez = isEzraTheme(kid);
+  const left = active.filter((c) => !v.entries[c.id]?.checked_at);
+  if (remActive('lastcall', kid.id)) {
+    if (!left.length) {
+      return ez ? `<div class="rbanner ez done">${svgFill('star', 48, '#FACC15', '#7C3AED')}<div><b>All done! Great job!</b><span>Mom or Dad will check tonight.</span></div></div>`
+        : `<div class="rbanner ky done">${svg('check', 40, '#3F6212', 2.6)}<div><b>All done for today!</b><span>Mom or Dad will check your list tonight.</span></div></div>`;
+    }
+    if (ez) {
+      const tiles = left.map((c, i) => { const t = RAINBOW_TILES[i % 6]; return `<span class="rtile"><span style="background:${t[0]}">${svg(c.icon, 38, t[1], 1.8)}</span>${esc(c.name)}</span>`; }).join('');
+      return `<div class="rbanner ez"><div class="row">${avatar(kid)}<div><b>Almost bedtime!</b><span>${left.length} job${left.length > 1 ? 's' : ''} left. Tap them when you finish.</span></div></div><div class="rtiles">${tiles}</div></div>`;
+    }
+    return `<div class="rbanner ky"><span class="bell">${svg('bell', 30, '#FFFFFF')}</span><div class="grow"><b>Last call! ${left.length} job${left.length > 1 ? 's' : ''} left</b><span>Finish these before bedtime so they count tonight.</span>
+      <div class="rchips">${left.map((c) => `<span>${esc(c.name)}</span>`).join('')}</div></div></div>`;
+  }
+  if (remActive('morning', kid.id) && nowMins() < 12 * 60) {
+    const n = active.length;
+    return ez ? `<div class="rbanner ez"><div class="row">${avatar(kid)}<div><b>Good morning, ${esc(kid.name)}!</b><span>You have ${n} job${n === 1 ? '' : 's'} today. Let’s go!</span></div></div></div>`
+      : `<div class="rbanner ky"><span class="bell">${svg('bell', 30, '#FFFFFF')}</span><div class="grow"><b>Morning check-in</b><span>${n} job${n === 1 ? '' : 's'} today. Start strong this morning!</span></div></div>`;
+  }
+  return '';
+}
+const svgFill = (name, size, fill, stroke) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill}" stroke="${stroke}" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 function consBanner(kidId) {
   const c = activeCons(kidId)[0]; if (!c) return '';
   return `<div class="consbar" data-live>${svg('pause', 26, '#4C1D95')}<div><b>${esc(c.what)} · ${leftText(c.ends_at)}</b>
@@ -419,7 +462,7 @@ function kidView() {
       <div class="row" style="justify-content:center">${svg('clock', 64, '#5B21B6', 1.6)}</div>
       <h2 style="font-size:28px">Almost time to start!</h2>
       <p style="font-size:19px;font-weight:700">Mom or Dad needs to check yesterday first. Your jobs will open as soon as they do.</p>
-      <p class="muted">You don't need to do anything.</p>
+      <p class="muted">${remActive('unconfirmed') && S.appset.vapid_public_key ? 'Mom and Dad already got a reminder. ' : ''}You don't need to do anything.</p>
       <button class="btn-outline" data-a="kid-refresh">Check again</button></section>
       ${v.due.list.length ? `<div class="between"><h2>Today's jobs (opening soon)</h2><span class="muted">${v.due.list.length} jobs</span></div>
       <div class="chores">${prev}</div>${more > 0 ? `<p class="muted center">+ ${more} more job${more > 1 ? 's' : ''}</p>` : ''}` : ''}`;
@@ -457,7 +500,7 @@ function kidView() {
     return `<section class="stack"><h${ez ? 2 : 3}>${g.title}${ez ? '' : ` <span class="count">${dn}/${act.length}</span>`}</h${ez ? 2 : 3}><div class="chores">${rows}</div></section>`;
   }).join('');
   const skipNote = skippedN ? `<p class="muted">A skipped job isn't worth points and doesn't cost points. Mom or Dad skips a job when it can't happen.</p>` : '';
-  return `${head}${progress}${consBanner(kid.id)}${sections}${skipNote}`;
+  return `${head}${kidBanner(kid, v, active)}${progress}${consBanner(kid.id)}${sections}${skipNote}`;
 }
 
 // ---- kid rewards (Kyra: Rewards design · Ezra: My rewards design · both: negative balance design)
@@ -658,10 +701,57 @@ function tools() {
     <details class="startdate"><summary>When points start counting: <b>${fmtShort(trackStart())}</b></summary>
       <p class="muted">Days before this date are never scored and never block the kids.</p>
       <input id="start-date" type="date" value="${esc(trackStart())}"><button class="btn-outline" data-a="set-start">Save start date</button></details></section>
-  <section class="card"><h2>Reminders</h2><p class="muted">Morning reminder, last call, your sign-off reminder and the "yesterday not confirmed" alert, each with its own time and on/off switch.</p>
-    <div class="soonbar">Coming in the next update (release 3)</div></section>
+  ${remindersCard(kid)}
   <div class="grid2"><button class="btn-outline" data-a="nav" data-r="chores">Edit chores</button><button class="btn-outline" data-a="nav" data-r="rewards">Reward levels${pendingN ? ` <span class="badge">${pendingN}</span>` : ''}</button></div>
   <button class="btn-outline" data-a="nav" data-r="family">${svg('lock', 18, '#4C1D95', 2.2)} Family &amp; access</button>`;
+}
+
+// ---- parent: reminders (Parent tools design · Reminders)
+function remRowHtml(r, label, note) {
+  if (!r) return '';
+  const on = r.enabled;
+  const timeEl = r.at_time
+    ? `<input type="time" value="${esc(r.at_time.slice(0, 5))}" aria-label="${esc(label)} time" data-a="rem-time" data-k="${esc(r.key)}" class="remtime" ${on ? '' : 'disabled'}>`
+    : `<span class="remnow">Right away</span>`;
+  return `<div class="remrow ${on ? '' : 'off'}"><div class="grow"><b>${esc(label)}</b><span>${esc(note)}</span></div>${timeEl}
+    <button role="switch" aria-checked="${on}" aria-label="${esc(label)}" class="switch ${on ? 'on' : ''}" data-a="rem-toggle" data-k="${esc(r.key)}"><span></span></button></div>`;
+}
+function remindersCard(kid) {
+  if (!S.remReady) return `<section class="card"><h2>Reminders</h2><div class="soonbar">Run the release 3 database step to turn on reminders.</div></section>`;
+  const P = pron(kid);
+  const kidRows = remRowHtml(remRow('morning', kid.id), 'Morning reminder', `Banner on ${P.his} Today screen until noon`) + remRowHtml(remRow('lastcall', kid.id), 'Last call', 'Banner if any jobs are left');
+  const famRows = remRowHtml(remRow('signoff'), 'Sign-off reminder', "If a kid still needs tonight's sign-off") + remRowHtml(remRow('unconfirmed'), 'Yesterday not confirmed', 'Only if a day is still waiting')
+    + remRowHtml(remRow('requests'), 'New reward requests', `When ${S.kids.map((k) => k.name).join(' or ')} taps Request this`);
+  let push;
+  if (S.mode === 'family') push = `<div class="pushbox note">Phone notifications are turned on from each parent's own phone, not the family iPad.</div>`;
+  else if (!S.appset.vapid_public_key) push = `<div class="pushbox note">Phone notifications aren't connected yet. Finish the one-time setup in <b>Family &amp; access</b> first.</div>`;
+  else if (S.push === 'on') push = `<div class="pushbox on">${svg('check', 22, '#3F6212', 2.4)}<b class="grow">Notifications are on for this phone</b><button class="linkbtn" data-a="push-test">Send a test</button><button class="linkbtn" data-a="push-off">Turn off</button></div>`;
+  else if (S.push === 'denied') push = `<div class="pushbox note">Notifications are blocked for this app. In Chrome: ⋮ → Settings → Site settings → Notifications, allow ${esc(location.host)}, then come back.</div>`;
+  else if (S.push === 'unsupported') push = `<div class="pushbox note">This browser can't get notifications. Open the app from the home-screen icon in Chrome.</div>`;
+  else if (S.push === 'checking') push = `<div class="pushbox note">Checking this phone…</div>`;
+  else push = `<div class="pushbox off"><b>This phone isn't getting notifications yet</b><span>Each parent turns them on once on their own phone.</span><button class="btn-primary" data-a="push-on" ${S.busy ? 'disabled' : ''}>Turn on notifications</button></div>`;
+  return `<section class="card"><h2>Reminders</h2><p class="muted">Tap a time to change it. Use the switch to turn a reminder off.</p>
+    <h3 class="remh">On the iPad · ${esc(kid.name)}</h3>${kidRows}
+    <h3 class="remh">To parent phones · whole family</h3>${famRows}${push}</section>`;
+}
+async function checkPush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { S.push = 'unsupported'; return; }
+    if (Notification.permission === 'denied') { S.push = 'denied'; return; }
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 4000))]);
+    if (!reg) { S.push = 'unsupported'; return; }
+    const sub = await reg.pushManager.getSubscription();
+    S.push = sub && Notification.permission === 'granted' ? 'on' : 'off';
+  } catch { S.push = 'off'; }
+}
+
+// ---- parent: one-time notification setup (Family & access)
+function setupCard() {
+  if (S.appset.vapid_public_key) {
+    return `<section class="card"><h2>Phone notifications</h2><div class="okrow">${svg('check', 22, '#3F6212', 3)}<div class="grow"><b>Connected</b><div class="muted">Each parent turns notifications on in Tools → Reminders, on their own phone.</div></div></div></section>`;
+  }
+  return `<section class="card"><h2>Phone notifications (one-time setup)</h2><p class="muted">Not connected yet. On a computer, follow the setup guide. It starts with the setup page, which makes the keys on that computer.</p>
+    <a class="btn-outline" href="setup.html" target="_blank" rel="noopener">Open the setup page</a></section>`;
 }
 
 // ---- parent: edit chores (Edit chores design)
@@ -776,6 +866,7 @@ function family() {
     <section class="card"><h2>My parent PIN</h2>${pinHtml}<label>Lock the app after</label><div class="grid3">${locks}</div>
       <p class="muted">Each parent has their own PIN. Changes show in the activity log.</p></section>
     <section class="card"><h2>Kids' picture PINs</h2>${kids}</section>
+    ${setupCard()}
     <section class="card"><h2>My sign-in password</h2><p class="muted">Only needed when signing in on a new device. At least 10 characters.</p>
       <input type="text" autocomplete="username" value="${esc(S.me?.email)}" hidden>
       <label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password">
@@ -871,7 +962,7 @@ async function openSignoff(day, keepDraft) {
     lastNight: lastRows[0] && lastRows[0].day === addDays(d, -1) ? lastRows[0] : null, correcting: false, skipOpen: null };
   render();
 }
-async function openTools() { go('tools'); await loadExtras(); render(); }
+async function openTools() { go('tools'); await Promise.all([loadExtras(), checkPush()]); render(); }
 async function openRewards() {
   S.rv = null; go('rewards');
   await loadExtras();
@@ -880,6 +971,7 @@ async function openRewards() {
   S.rv = { balances: bals }; render();
 }
 async function openFamily() { go('family'); await loadExtras(); render(); }
+const REM_LABEL = { morning: 'Morning reminder', lastcall: 'Last call', signoff: 'Sign-off reminder', unconfirmed: 'Yesterday not confirmed', requests: 'New reward requests' };
 async function openDashboard() {
   S.dash = null; go('dashboard');
   const kidId = S.tab; const t = today(); const month = t.slice(0, 7);
@@ -959,6 +1051,10 @@ const ACTIONS = {
   edited_reward: (d) => `Edited reward "${d.reward}"${d.changes ? ` · ${d.changes}` : ''}`,
   removed_reward: (d) => `Removed reward "${d.reward}"`,
   signed_out_device: (d) => `Signed out ${d.device}`,
+  changed_reminder: (d) => `${d.label}${d.kid ? ` (${d.kid})` : ''}: ${d.change}`,
+  turned_on_notifications: () => 'Turned on phone notifications',
+  turned_off_notifications: () => 'Turned off phone notifications',
+  created_notification_keys: () => 'Created phone notification keys',
   changed_lock_time: (d) => `Auto-lock set to ${d.minutes} min on this device`,
 };
 
@@ -1333,6 +1429,39 @@ const handlers = {
     toast(`Not now. ${kidById(r.kid_id).name} gets the ${r.cost} points back.`); openRewards();
   },
 
+  // reminders
+  async 'rem-toggle'(el) {
+    const r = S.rem.find((x) => x.key === el.dataset.k); const on = !r.enabled;
+    await q(sb.from('reminder_settings').update({ enabled: on, updated_at: new Date().toISOString(), updated_by: S.session.user.id }).eq('key', r.key));
+    r.enabled = on;
+    await log(r.kid_id, 'changed_reminder', { label: REM_LABEL[r.kind], kid: r.kid_id ? kidById(r.kid_id)?.name : '', change: on ? 'turned on' : 'turned off' });
+    render();
+  },
+  async 'push-on'() {
+    S.busy = true; render();
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { S.push = perm === 'denied' ? 'denied' : 'off'; return; }
+      const reg = await navigator.serviceWorker.ready;
+      const old = await reg.pushManager.getSubscription(); if (old) await old.unsubscribe();
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64url(S.appset.vapid_public_key.value) });
+      const j = sub.toJSON();
+      await q(sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device_id: S.deviceId, user_id: S.session.user.id }, { onConflict: 'endpoint' }));
+      await log(null, 'turned_on_notifications', {});
+      S.push = 'on'; toast('Notifications are on for this phone.');
+    } catch (e) { fail(e); } finally { S.busy = false; render(); }
+  },
+  async 'push-off'() {
+    const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription();
+    if (sub) { await q(sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint)); await sub.unsubscribe(); }
+    await log(null, 'turned_off_notifications', {});
+    S.push = 'off'; toast('Notifications are off for this phone.'); render();
+  },
+  async 'push-test'() {
+    const { data, error } = await sb.rpc('ik_test_push', { p_from: actorName() });
+    if (error) return toast(`Couldn't send a test: ${error.message}`);
+    toast(data > 0 ? `Test sent to ${data} phone${data > 1 ? 's' : ''}. It should arrive within a minute.` : 'No phones have notifications turned on yet.');
+  },
   // family & access
   async 'dev-out'(el) {
     const d = S.devices.find((x) => x.id === el.dataset.id);
@@ -1387,6 +1516,15 @@ document.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset.a === 'fix') { S.so.draft[el.dataset.id] = el.value; render(); return; }
   if (el.dataset.a === 't-what') { S.tools.what = el.value; render(); return; }
+  if (el.dataset.a === 'rem-time' && el.value) {
+    const r = S.rem.find((x) => x.key === el.dataset.k);
+    const before = r.at_time;
+    if ((before || '').slice(0, 5) === el.value.slice(0, 5)) return;
+    q(sb.from('reminder_settings').update({ at_time: el.value, updated_at: new Date().toISOString(), updated_by: S.session.user.id }).eq('key', r.key))
+      .then(() => { r.at_time = el.value; toast(`${REM_LABEL[r.kind]} set to ${fmtClock(el.value)}.`); return log(r.kid_id, 'changed_reminder', { label: REM_LABEL[r.kind], kid: r.kid_id ? kidById(r.kid_id)?.name : '', change: `${fmtClock(before)} → ${fmtClock(el.value)}` }); })
+      .catch(fail);
+    return;
+  }
   fieldInput(el);
 });
 document.addEventListener('keydown', (ev) => {

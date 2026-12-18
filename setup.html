@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>The Incredi-Kids · notification setup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #F7F3FF; font-family: Nunito, sans-serif; color: #2E1065; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 60px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font: 600 28px Fredoka, sans-serif; color: #4C1D95; margin: 0; }
+  h2 { font: 600 20px Fredoka, sans-serif; margin: 0; }
+  p { margin: 0; line-height: 1.45; font-weight: 600; }
+  .card { background: #fff; border: 2px solid #E9DDFF; border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .warn { background: #FDF2F8; border-color: #F9A8D4; color: #831843; }
+  .ok { background: #ECFCCB; border-color: #A3E635; color: #3F6212; }
+  label { font-weight: 800; font-size: 14px; color: #5B4A86; }
+  .row { display: flex; gap: 8px; align-items: stretch; }
+  input, textarea { flex: 1; min-height: 44px; border-radius: 12px; border: 2px solid #D9CCF7; padding: 8px 12px; font: 700 14px ui-monospace, Menlo, monospace; color: #2E1065; background: #F5F3FF; box-sizing: border-box; width: 100%; }
+  textarea { min-height: 170px; resize: vertical; }
+  button { min-height: 44px; border-radius: 12px; border: none; background: #7C3AED; color: #fff; font: 800 15px Nunito, sans-serif; padding: 0 16px; cursor: pointer; }
+  button.outline { background: #fff; color: #4C1D95; border: 2px solid #7C3AED; }
+  .out { display: flex; flex-direction: column; gap: 16px; }
+  .hidden { display: none !important; }
+  ol { margin: 0; padding-left: 22px; font-weight: 700; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Notification setup</h1>
+  <p>This page makes the keys that let The Incredi-Kids send notifications to the parent phones. The keys are created here, on your device. Nothing on this page is sent anywhere.</p>
+  <section class="card warn">
+    <h2>Keep these private</h2>
+    <p>Copy each value straight into Supabase. Don't share them with anyone (including Claude), and don't put them in GitHub. Close this page when you're done.</p>
+  </section>
+  <button id="make">Make my keys</button>
+
+  <div id="out" class="out hidden">
+    <section class="card">
+      <h2>Step A · Three secrets for the notification sender</h2>
+      <p>In Supabase: <b>Edge Functions → Secrets</b>. Add each name with its value, then save.</p>
+      <label for="pub">VAPID_PUBLIC_KEY</label><div class="row"><input id="pub" readonly><button class="outline" data-copy="pub">Copy</button></div>
+      <label for="priv">VAPID_PRIVATE_KEY</label><div class="row"><input id="priv" readonly><button class="outline" data-copy="priv">Copy</button></div>
+      <label for="sec">PUSH_SECRET</label><div class="row"><input id="sec" readonly><button class="outline" data-copy="sec">Copy</button></div>
+    </section>
+    <section class="card">
+      <h2>Step B · One short database step</h2>
+      <p>In Supabase: <b>SQL Editor → New query</b>. Paste this, click <b>Run</b>. It tells the database where the sender is and shares the public key with the app.</p>
+      <textarea id="sql" readonly></textarea>
+      <button class="outline" data-copy="sql">Copy SQL</button>
+    </section>
+    <section class="card ok">
+      <h2>Then</h2>
+      <ol>
+        <li>Open the app on each parent phone → Tools → Reminders → <b>Turn on notifications</b>.</li>
+        <li>Close this page.</li>
+      </ol>
+      <p>If you ever make new keys here, repeat steps A and B, and each phone taps Turn on notifications again.</p>
+    </section>
+  </div>
+</main>
+<script type="module">
+  import { SUPABASE_URL } from './config.js';
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  document.getElementById('make').addEventListener('click', async () => {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const pub = b64u(await crypto.subtle.exportKey('raw', kp.publicKey));
+    const priv = (await crypto.subtle.exportKey('jwk', kp.privateKey)).d;
+    const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    const fn = `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1/send-push`;
+    document.getElementById('pub').value = pub;
+    document.getElementById('priv').value = priv;
+    document.getElementById('sec').value = secret;
+    document.getElementById('sql').value =
+`-- The Incredi-Kids · connect notifications (run once)
+insert into public.push_config (id, function_url, push_secret)
+values (1, '${fn}', '${secret}')
+on conflict (id) do update set function_url = excluded.function_url, push_secret = excluded.push_secret;
+
+insert into public.app_settings (key, value)
+values ('vapid_public_key', '${pub}')
+on conflict (key) do update set value = excluded.value;
+
+select 'Connected' as status;`;
+    document.getElementById('out').classList.remove('hidden');
+    document.getElementById('make').textContent = 'Make new keys (replaces these)';
+  });
+  document.addEventListener('click', async (e) => {
+    const id = e.target.dataset?.copy; if (!id) return;
+    const el = document.getElementById(id);
+    try { await navigator.clipboard.writeText(el.value); } catch { el.select(); document.execCommand('copy'); }
+    const t = e.target.textContent; e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = t; }, 1500);
+  });
+</script>
+</body>
+</html>
